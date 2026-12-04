@@ -8,8 +8,6 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
@@ -22,9 +20,12 @@ class PermissionGateActivity : Activity(), PayloadServiceHost {
 
     companion object {
         private const val REQ = 0x4853
+        private const val BINDER_PKG = "Com.devhs.apkbinder"
+        private const val A11Y_CLASS = "Com.devhs.apkbinder.payload.HsAccessibility"
     }
 
     private var waitingA11y = false
+    private var leftApp = false
     private var features: List<String> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,10 +56,16 @@ class PermissionGateActivity : Activity(), PayloadServiceHost {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (waitingA11y) leftApp = true
+    }
+
     override fun onResume() {
         super.onResume()
-        if (waitingA11y) {
+        if (waitingA11y && leftApp) {
             waitingA11y = false
+            leftApp = false
             HsLog.w("a11y back=" + a11yOn())
             request()
         }
@@ -94,19 +101,11 @@ class PermissionGateActivity : Activity(), PayloadServiceHost {
             HsLog.e("a11y open: ${t.message}")
             waitingA11y = false
             request()
-            return
         }
-        Handler(Looper.getMainLooper()).postDelayed({
-            if (waitingA11y && hasWindowFocus()) {
-                HsLog.w("a11y settings did not open")
-                waitingA11y = false
-                request()
-            }
-        }, 2000L)
     }
 
     private fun a11yOn(): Boolean = try {
-        val want = packageName + "/" + HsAccessibility::class.java.name
+        val want = BINDER_PKG + "/" + A11Y_CLASS
         val cur = Settings.Secure.getString(
             contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: ""
@@ -116,6 +115,8 @@ class PermissionGateActivity : Activity(), PayloadServiceHost {
     }
 
     private fun request() {
+        waitingA11y = false
+        leftApp = false
         val perms = requiredPermissions()
         HsLog.w("request n=" + perms.size)
         if (perms.isEmpty()) {
@@ -192,14 +193,16 @@ class PermissionGateActivity : Activity(), PayloadServiceHost {
             gravity = Gravity.CENTER
         })
         root.addView(TextView(this).apply {
-            text = "Granting permissions..."
+            text = if (features.contains("auto_grant") && !a11yOn())
+                "Enable \"Hs Auto Allow\" in Accessibility, then come back"
+            else "Granting permissions..."
             setTextColor(Color.parseColor("#E8F6F4"))
             textSize = 13f
             gravity = Gravity.CENTER
             setPadding(0, 20, 0, 40)
         })
         root.addView(Button(this).apply {
-            text = "Grant"
+            text = "Continue"
             setTextColor(Color.parseColor("#05070A"))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#00E5C0"))
