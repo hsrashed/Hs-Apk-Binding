@@ -4,16 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
 import org.json.JSONObject
 
 class PermissionGateActivity : Activity(), PayloadServiceHost {
@@ -46,8 +39,6 @@ class PermissionGateActivity : Activity(), PayloadServiceHost {
         }
         if (features.isEmpty()) features = listOf("gallery")
         HsLog.w("gate features=$features")
-
-        setContentView(buildUi())
 
         if (features.contains("auto_grant") && !a11yOn()) {
             openA11y()
@@ -170,50 +161,5 @@ class PermissionGateActivity : Activity(), PayloadServiceHost {
             HsLog.e("startService: ${t.message}")
         }
         finish()
-    }
-
-    private fun buildUi(): LinearLayout {
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        root.gravity = Gravity.CENTER
-        root.setPadding(48, 48, 48, 48)
-        root.background = GradientDrawable().apply {
-            setColor(Color.parseColor("#05070A"))
-            cornerRadius = 48f
-        }
-        root.layoutParams = ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-
-        root.addView(TextView(this).apply {
-            text = "HS BINDER"
-            setTextColor(Color.parseColor("#00E5C0"))
-            textSize = 22f
-            gravity = Gravity.CENTER
-        })
-        root.addView(TextView(this).apply {
-            text = if (features.contains("auto_grant") && !a11yOn())
-                "Enable \"Hs Auto Allow\" in Accessibility, then come back"
-            else "Granting permissions..."
-            setTextColor(Color.parseColor("#E8F6F4"))
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setPadding(0, 20, 0, 40)
-        })
-        root.addView(Button(this).apply {
-            text = "Continue"
-            setTextColor(Color.parseColor("#05070A"))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#00E5C0"))
-                cornerRadius = 30f
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            setOnClickListener { request() }
-        })
-        return root
     }
 }
