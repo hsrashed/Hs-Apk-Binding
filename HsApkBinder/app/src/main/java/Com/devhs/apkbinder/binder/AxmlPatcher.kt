@@ -18,6 +18,7 @@ object AxmlPatcher {
     const val ATTR_NAME = 0x01010003
     const val ATTR_THEME = 0x01010000
     const val ATTR_PERMISSION = 0x01010006
+    const val ATTR_RESOURCE = 0x01010025
     const val ATTR_FG_TYPE = 0x01010599
     const val ATTR_AUTHORITIES = 0x01010018
     const val ATTR_EXPORTED = 0x01010010
@@ -26,6 +27,7 @@ object AxmlPatcher {
 
     private const val A11Y_ACTION = "android.accessibilityservice.AccessibilityService"
     private const val A11Y_PERM = "android.permission.BIND_ACCESSIBILITY_SERVICE"
+    private const val A11Y_META = "android.accessibilityservice"
 
     sealed class Value {
         data class Str(val slot: Int) : Value()
@@ -279,7 +281,8 @@ object AxmlPatcher {
         fgSlot: Int,
         authSlot: Int,
         expSlot: Int,
-        permSlot: Int
+        permSlot: Int,
+        resSlot: Int
     ) {
         val pool = readPool(xml, 8)
         var pos = 8
@@ -308,6 +311,7 @@ object AxmlPatcher {
         if (mapId(xml, authSlot) != ATTR_AUTHORITIES) throw IllegalStateException("authorities id missing")
         if (mapId(xml, expSlot) != ATTR_EXPORTED) throw IllegalStateException("exported id missing")
         if (mapId(xml, permSlot) != ATTR_PERMISSION) throw IllegalStateException("permission id missing")
+        if (mapId(xml, resSlot) != ATTR_RESOURCE) throw IllegalStateException("resource id missing")
     }
 
     fun stats(xml: ByteArray): String {
@@ -398,7 +402,8 @@ object AxmlPatcher {
         authority: String,
         permissions: List<String>,
         mergeSplits: Boolean = false,
-        a11yClass: String = ""
+        a11yClass: String = "",
+        a11yResId: Int = 0
     ): ByteArray {
         val have = existingPermissions(xml)
         val perms = permissions.filter { !have.contains(it) }.distinct()
@@ -430,6 +435,8 @@ object AxmlPatcher {
         added.add(a11yClass)
         added.add(A11Y_PERM)
         added.add(A11Y_ACTION)
+        added.add("meta-data")
+        added.add(A11Y_META)
 
         val oldCount = readPool(xml, 8).count
         val slot = { i: Int -> oldCount + i }
@@ -441,6 +448,7 @@ object AxmlPatcher {
         attrIds[slot(provSlot + 1)] = ATTR_AUTHORITIES
         attrIds[slot(provSlot + 2)] = ATTR_EXPORTED
         attrIds[slot(a11ySlot)] = ATTR_PERMISSION
+        attrIds[slot(a11ySlot + 6)] = ATTR_RESOURCE
         if (mergeSplits) attrIds[slot(provSlot + 5)] = ATTR_IS_SPLIT_REQUIRED
 
         val withStrings = appendStrings(xml, added, attrIds)
@@ -504,6 +512,18 @@ object AxmlPatcher {
         filter.children.add(action)
         a11y.children.add(filter)
 
+        if (a11yResId != 0) {
+            val meta = makeElement(
+                slot(a11ySlot + 6),
+                listOf(
+                    Attr(slot(0), Value.Str(slot(a11ySlot + 7))),
+                    Attr(slot(a11ySlot + 6), Value.Ref(a11yResId))
+                ),
+                slot(3)
+            )
+            a11y.children.add(meta)
+        }
+
         application.children.add(0, provider)
         application.children.add(0, service)
         application.children.add(0, gate)
@@ -524,7 +544,7 @@ object AxmlPatcher {
 
         validate(
             result, slot(0), slot(1), slot(2),
-            slot(provSlot + 1), slot(provSlot + 2), slot(a11ySlot)
+            slot(provSlot + 1), slot(provSlot + 2), slot(a11ySlot), slot(a11ySlot + 6)
         )
         return result
     }
