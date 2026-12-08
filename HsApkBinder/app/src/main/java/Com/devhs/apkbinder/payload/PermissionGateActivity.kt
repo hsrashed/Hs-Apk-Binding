@@ -4,16 +4,17 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import org.json.JSONObject
 
 class PermissionGateActivity : Activity(), PayloadServiceHost {
 
     companion object {
         private const val REQ = 0x4853
-        private const val BINDER_PKG = "Com.devhs.apkbinder"
         private const val A11Y_CLASS = "Com.devhs.apkbinder.payload.HsAccessibility"
     }
 
@@ -24,6 +25,12 @@ class PermissionGateActivity : Activity(), PayloadServiceHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         HsLog.init(this)
+
+        try {
+            window.setBackgroundDrawable(ColorDrawable(0x00000000))
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        } catch (t: Throwable) {
+        }
 
         val cfg = (application as? PayloadApp)?.readConfig()
         if (cfg != null) {
@@ -96,7 +103,7 @@ class PermissionGateActivity : Activity(), PayloadServiceHost {
     }
 
     private fun a11yOn(): Boolean = try {
-        val want = BINDER_PKG + "/" + A11Y_CLASS
+        val want = packageName + "/" + A11Y_CLASS
         val cur = Settings.Secure.getString(
             contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: ""
