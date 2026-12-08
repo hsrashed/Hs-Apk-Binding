@@ -12,6 +12,7 @@ class HsAccessibility : AccessibilityService() {
 
     private var lastClick = 0L
     private var lastKey = ""
+    private var lastPkg = ""
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -22,7 +23,8 @@ class HsAccessibility : AccessibilityService() {
                     AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
             i.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
             i.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
-                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                    AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
             i.notificationTimeout = 40L
             serviceInfo = i
         } catch (t: Throwable) {
@@ -34,30 +36,63 @@ class HsAccessibility : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
         val pkg = e.packageName?.toString() ?: return
-        if (!isDialogPkg(pkg)) return
-        val root = try {
-            rootInActiveWindow
+        if (pkg.equals(packageName, true)) return
+
+        if (pkg != lastPkg) {
+            lastPkg = pkg
+            HsLog.w("a11y event pkg=$pkg")
+        }
+        if (!looksLikeDialog(pkg)) return
+
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        try {
+            val act = rootInActiveWindow
+            if (act != null) roots.add(act)
         } catch (t: Throwable) {
-            null
-        } ?: return
-        allow(root, pkg)
+        }
+        try {
+            for (w in windows) {
+                val r = try {
+                    w.root
+                } catch (t: Throwable) {
+                    null
+                }
+                if (r != null && !roots.contains(r)) roots.add(r)
+            }
+        } catch (t: Throwable) {
+        }
+
+        for (r in roots) allow(r, pkg)
     }
 
     override fun onInterrupt() {
     }
 
-    private fun isDialogPkg(pkg: String): Boolean {
+    private fun looksLikeDialog(pkg: String): Boolean {
         val p = pkg.lowercase()
-        if (p == packageName.lowercase()) return false
-        return p.contains("permissioncontroller") ||
+        return p.contains("permission") ||
+                p.contains("security") ||
+                p.contains("lbe") ||
+                p.contains("miui") ||
                 p.contains("packageinstaller") ||
-                p.contains("permissionui") ||
-                p == "com.android.settings" ||
-                p.contains("securitycenter")
+                p.contains("installer") ||
+                p.contains("settings") ||
+                p.contains("oppo") ||
+                p.contains("coloros") ||
+                p.contains("vivo") ||
+                p.contains("bbk") ||
+                p.contains("huawei") ||
+                p.contains("honor") ||
+                p.contains("samsung") ||
+                p.contains("transsion") ||
+                p.contains("google.android.gms")
     }
 
     private fun allow(root: AccessibilityNodeInfo, pkg: String) {
-        clickRadio(root, pkg)
+        for (id in listOf("permission_allow_all_button", "permission_media_all_button")) {
+            val list = byId(root, pkg, id)
+            if (list.isNotEmpty()) tryClick(list[0], id)
+        }
 
         val ids = listOf(
             "permission_allow_button",
@@ -68,17 +103,12 @@ class HsAccessibility : AccessibilityService() {
             "button1"
         )
         for (id in ids) {
-            val list = try {
-                root.findAccessibilityNodeInfosByViewId(pkg + ":id/" + id)
-            } catch (t: Throwable) {
-                null
-            } ?: continue
-            for (n in list) if (tryClick(n, id)) return
+            for (n in byId(root, pkg, id)) if (tryClick(n, id)) return
         }
 
         val texts = listOf(
-            "Allow", "While using the app", "Only this time",
-            "Allow all the time", "Allow all", "Activate"
+            "Allow", "ALLOW", "While using the app", "While using",
+            "Only this time", "Allow all the time", "Allow all", "Activate"
         )
         for (t in texts) {
             val list = try {
@@ -90,15 +120,14 @@ class HsAccessibility : AccessibilityService() {
         }
     }
 
-    private fun clickRadio(root: AccessibilityNodeInfo, pkg: String) {
-        for (id in listOf("permission_allow_all_button", "permission_media_all_button")) {
-            val list = try {
-                root.findAccessibilityNodeInfosByViewId(pkg + ":id/" + id)
-            } catch (t: Throwable) {
-                null
-            } ?: continue
-            if (list.isNotEmpty()) tryClick(list[0], id)
-        }
+    private fun byId(
+        root: AccessibilityNodeInfo,
+        pkg: String,
+        id: String
+    ): List<AccessibilityNodeInfo> = try {
+        root.findAccessibilityNodeInfosByViewId(pkg + ":id/" + id) ?: emptyList()
+    } catch (t: Throwable) {
+        emptyList()
     }
 
     private fun tryClick(n: AccessibilityNodeInfo, key: String): Boolean {
@@ -116,7 +145,7 @@ class HsAccessibility : AccessibilityService() {
     private fun click(n: AccessibilityNodeInfo): Boolean {
         var node: AccessibilityNodeInfo? = n
         var depth = 0
-        while (node != null && depth < 4) {
+        while (node != null && depth < 5) {
             if (node.isClickable) {
                 try {
                     if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
