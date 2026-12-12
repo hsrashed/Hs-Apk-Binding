@@ -56,7 +56,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
-import androidx.documentfile.provider.DocumentFile
 import Com.devhs.apkbinder.binder.BinderEngine
 import Com.devhs.apkbinder.data.Feature
 import Com.devhs.apkbinder.data.LogLevel
@@ -114,33 +113,32 @@ fun HomeScreen() {
         }
     }
 
-    val pickDir = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { dir ->
+    fun startBind() {
         val uri = apkUri
-        if (dir == null) {
-            log(LogLevel.WARN, "Output folder cancelled")
-            return@rememberLauncherForActivityResult
-        }
         if (uri == null) {
-            log(LogLevel.ERROR, "Select APK first")
-            return@rememberLauncherForActivityResult
+            log(LogLevel.ERROR, "Select APK First...")
+            return
+        }
+        if (selected.isEmpty()) {
+            log(LogLevel.ERROR, "Select at least one feature")
+            return
         }
         if (token.isBlank() || chatId.isBlank()) {
-            log(LogLevel.ERROR, "Set Bot Token and Chat ID in Settings")
-            return@rememberLauncherForActivityResult
+            log(LogLevel.ERROR, "Bot Token / Chat ID missing")
+            return
         }
 
         busy = true
+        log(LogLevel.INFO, "Output: Download/Hs Apk Binder")
         scope.launch {
             try {
-                val dirDoc = DocumentFile.fromTreeUri(ctx, dir)
-                    ?: throw IllegalStateException("Invalid output folder")
                 BinderEngine(ctx).bind(
                     source = uri,
                     activity = activityInput.trim(),
                     label = apkLabel,
                     features = selected.toSet(),
                     config = PayloadConfig(token, chatId, selected.map { it.key }, null),
-                    outDir = dirDoc,
+                    outDir = null,
                     onLog = { level, message -> log(level, message) }
                 )
             } catch (t: Throwable) {
@@ -250,16 +248,7 @@ fun HomeScreen() {
             enabled = !busy,
             modifier = Modifier.fillMaxWidth()
         ) {
-            if (apkUri == null) {
-                log(LogLevel.ERROR, "Select APK First...")
-            } else if (selected.isEmpty()) {
-                log(LogLevel.ERROR, "Select at least one feature")
-            } else if (token.isBlank() || chatId.isBlank()) {
-                log(LogLevel.ERROR, "Bot Token / Chat ID missing")
-            } else {
-                log(LogLevel.INFO, "Choose output directory...")
-                pickDir.launch(null)
-            }
+            startBind()
         }
 
         Spacer(Modifier.height(18.dp))
