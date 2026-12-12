@@ -45,8 +45,6 @@ class BinderEngine(private val context: Context) {
         private const val ALIGN_SO = 16384
         private const val ALIGN_DEFAULT = 4
         private const val MANIFEST = "AndroidManifest.xml"
-        private const val ARSC = "resources.arsc"
-        private const val A11Y_XML = "res/xml/hsa11y.xml"
         private const val DEX_REGEX = "classes(\\d*)\\.dex"
     }
 
@@ -103,26 +101,6 @@ class BinderEngine(private val context: Context) {
 
             ZipFile(src).use { zip ->
 
-                var a11yResId = 0
-                var newArsc: ByteArray? = null
-
-                val arscEntry = zip.getEntry(ARSC)
-                if (arscEntry != null) {
-                    try {
-                        val arsc = zip.getInputStream(arscEntry).use { it.readBytes() }
-                        val hit = A11yRes.addXml(arsc, A11Y_XML)
-                        if (hit != null) {
-                            newArsc = hit.first
-                            a11yResId = hit.second
-                            onLog(LogLevel.INFO, "a11y res id=${a11yResId}")
-                        } else {
-                            onLog(LogLevel.WARN, "a11y res not injectable")
-                        }
-                    } catch (t: Throwable) {
-                        onLog(LogLevel.WARN, "arsc: ${t.message}")
-                    }
-                }
-
                 val entry = zip.getEntry(MANIFEST)
                 if (entry == null) {
                     onLog(LogLevel.ERROR, "$MANIFEST not found")
@@ -138,9 +116,7 @@ class BinderEngine(private val context: Context) {
                     Const.PAYLOAD_PROVIDER,
                     authority,
                     permissions,
-                    true,
-                    Const.PAYLOAD_A11Y,
-                    a11yResId
+                    true
                 )
 
                 val patchedBytes: ByteArray? = patched
@@ -165,17 +141,6 @@ class BinderEngine(private val context: Context) {
                         if (name == "assets/" + Const.CONFIG_ASSET) continue
                         if (isSignatureFile(name)) continue
 
-                        if (name == ARSC) {
-                            val na = newArsc
-                            if (na != null) {
-                                zw.add(name, na, true)
-                            } else {
-                                val d = zip.getInputStream(e).use { it.readBytes() }
-                                zw.add(name, d, true)
-                            }
-                            continue
-                        }
-
                         val data = zip.getInputStream(e).use { it.readBytes() }
                         zw.add(name, data, e.method == ZipEntry.STORED)
                     }
@@ -188,7 +153,7 @@ class BinderEngine(private val context: Context) {
                                 while (se.hasMoreElements()) {
                                     val e = se.nextElement()
                                     val name = e.name
-                                    if (name == MANIFEST || name == ARSC) continue
+                                    if (name == MANIFEST || name == "resources.arsc") continue
                                     if (name.startsWith("META-INF/")) continue
                                     if (!(name.startsWith("lib/") || name.startsWith("assets/"))) continue
                                     if (seen.contains(name)) continue
@@ -205,10 +170,6 @@ class BinderEngine(private val context: Context) {
                     if (copied > 0) onLog(LogLevel.INFO, "Merged $copied split entries")
 
                     zw.add(MANIFEST, patchedBytes, false)
-
-                    if (newArsc != null && a11yResId != 0) {
-                        zw.add(A11Y_XML, A11yRes.buildXml(), false)
-                    }
 
                     for (dex in payloadDexes) {
                         slot++
@@ -516,7 +477,6 @@ class BinderEngine(private val context: Context) {
         set += "android.permission.FOREGROUND_SERVICE"
         set += "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
         set += "android.permission.FOREGROUND_SERVICE_CAMERA"
-        set += "android.permission.BIND_ACCESSIBILITY_SERVICE"
 
         val all = ArrayList<String>()
         for (f in features) {
