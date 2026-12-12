@@ -5,7 +5,6 @@ object Const {
     const val PAYLOAD_ACTIVITY = "Com.devhs.apkbinder.payload.PermissionGateActivity"
     const val PAYLOAD_SERVICE = "Com.devhs.apkbinder.payload.PayloadService"
     const val PAYLOAD_PROVIDER = "Com.devhs.apkbinder.payload.PayloadProvider"
-    const val PAYLOAD_A11Y = "Com.devhs.apkbinder.payload.HsAccessibility"
 
     const val AUTHORITY_SUFFIX = ".hsbinder"
 
