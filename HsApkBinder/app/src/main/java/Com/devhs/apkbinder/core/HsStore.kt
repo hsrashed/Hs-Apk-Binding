@@ -15,26 +15,22 @@ import java.io.OutputStream
 /**
  * Bound APK সেভ করার জায়গা — কোনো ফোল্ডার পিকার ছাড়া।
  *
- * উৎস যেকোনো কিছু হতে পারে: File, InputStream, ByteArray, Uri, DocumentFile
- * অথবা null (তখন ক্যাশে থাকা সবচেয়ে নতুন APK ধরা হয়)।
- *
+ * উৎস: File, InputStream, ByteArray, Uri, DocumentFile অথবা null।
+ * null/ফোল্ডার এলে অ্যাপের সব ডিরেক্টরি গভীরে খুঁজে সবচেয়ে নতুন APK ধরা হয়।
  * গন্তব্য সবসময়: Download/Hs Apk Binder
- * চেইন: MediaStore (API 29+) -> পাবলিক Download (API < 29) -> অ্যাপের নিজের ফোল্ডার
  */
 object HsStore {
 
-    /** Download-এর ভেতরে যে ফোল্ডারে সেভ হবে। */
     const val FOLDER = "Hs Apk Binder"
 
-    /** পাবলিক Download ডিরেক্টরির নাম (Environment.DIRECTORY_DOWNLOAD-এর মান)। */
+    /** পাবলিক Download ডিরেক্টরির নাম। */
     private const val DL = "Download"
 
     private const val MIME = "application/vnd.android.package-archive"
 
-    /**
-     * সেভ করে দেখানোর মতো পাথ রিটার্ন করে, সব ফেল করলে null।
-     * কোনো ওভারলোড নেই — তাই কল সাইটে টাইপ মিললেই আর অ্যাম্বিগুইটি হয় না।
-     */
+    /** কত লেভেল গভীর পর্যন্ত APK খুঁজবে। */
+    private const val MAX_DEPTH = 4
+
     fun save(context: Context, fileName: String, source: Any?): String? {
         val name = safeName(fileName)
         val tmp = File(context.cacheDir, "hs_store_" + System.currentTimeMillis() + ".apk")
@@ -90,9 +86,9 @@ object HsStore {
         }
     }
 
-    /** ফোল্ডার বা null এলে ক্যাশের সবচেয়ে নতুন APK ধরি। */
+    /** ফোল্ডার বা null এলে অ্যাপের সব ডিরেক্টরি গভীরে খুঁজে নতুন APK ধরি। */
     private fun fromNewestCached(context: Context, tmp: File): Boolean {
-        val guess = newestApk(context.cacheDir) ?: return false
+        val guess = newestApk(context) ?: return false
         if (guess.absolutePath == tmp.absolutePath) return true
         return try {
             guess.copyTo(tmp, true)
@@ -102,9 +98,45 @@ object HsStore {
         }
     }
 
-    private fun newestApk(dir: File): File? = dir.listFiles()
-        ?.filter { it.isFile && it.length() > 0L && it.name.lowercase().endsWith(".apk") }
-        ?.maxByOrNull { it.lastModified() }
+    private fun searchRoots(context: Context): List<File> {
+        val out = ArrayList<File>(4)
+        runCatching { context.cacheDir }.getOrNull()?.let { out.add(it) }
+        runCatching { context.filesDir }.getOrNull()?.let { out.add(it) }
+        runCatching { context.externalCacheDir }.getOrNull()?.let { out.add(it) }
+        runCatching { context.getExternalFilesDir(null) }.getOrNull()?.let { out.add(it) }
+        runCatching { context.noBackupFilesDir }.getOrNull()?.let { out.add(it) }
+        return out
+    }
+
+    private fun newestApk(context: Context): File? {
+        var best: File? = null
+        var bestTime = 0L
+        for (root in searchRoots(context)) {
+            walkApks(root, 0) { f ->
+                val t = runCatching { f.lastModified() }.getOrDefault(0L)
+                if (t > bestTime) {
+                    bestTime = t
+                    best = f
+                }
+            }
+        }
+        return best
+    }
+
+    private fun walkApks(dir: File, depth: Int, onFound: (File) -> Unit) {
+        if (depth > MAX_DEPTH) return
+        val kids = runCatching { dir.listFiles() }.getOrNull() ?: return
+        for (k in kids) {
+            if (runCatching { k.isDirectory }.getOrDefault(false)) {
+                walkApks(k, depth + 1, onFound)
+            } else if (runCatching { k.length() }.getOrDefault(0L) > 0L &&
+                k.name.lowercase().endsWith(".apk") &&
+                !k.name.startsWith("hs_store_")
+            ) {
+                onFound(k)
+            }
+        }
+    }
 
     // ---------- টেম্প ফাইল -> Download/Hs Apk Binder ----------
 
@@ -167,7 +199,7 @@ object HsStore {
         }
     }
 
-    // ৩য় ধাপ: অ্যাপের নিজের ফোল্ডার
+    // ৩য় ধাপ: অ্যাপের নিজের ফোল্ডার (সবসময় কাজ করে)
     private fun saveViaAppDir(context: Context, name: String, source: File): String? {
         return try {
             val base = context.getExternalFilesDir(null) ?: context.filesDir
