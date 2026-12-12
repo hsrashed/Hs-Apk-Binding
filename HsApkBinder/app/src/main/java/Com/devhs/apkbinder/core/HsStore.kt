@@ -15,8 +15,8 @@ import java.io.OutputStream
 /**
  * Bound APK সেভ করার জায়গা — কোনো ফোল্ডার পিকার ছাড়া।
  *
- * উৎস: File, InputStream, ByteArray, Uri, DocumentFile অথবা null।
- * null/ফোল্ডার এলে অ্যাপের সব ডিরেক্টরি গভীরে খুঁজে সবচেয়ে নতুন APK ধরা হয়।
+ * উৎস: File, InputStream, ByteArray, Uri, DocumentFile, Function0 (ট্রেইলিং ল্যাম্বডা) বা null।
+ * ল্যাম্বডা/ফোল্ডার/null এলে অ্যাপের ডিরেক্টরি গভীরে খুঁজে সবচেয়ে নতুন APK ধরা হয়।
  * গন্তব্য সবসময়: Download/Hs Apk Binder
  */
 object HsStore {
@@ -50,6 +50,17 @@ object HsStore {
     private fun fillTmp(context: Context, source: Any?, tmp: File): Boolean {
         when (source) {
             null -> return fromNewestCached(context, tmp)
+
+            // ট্রেইলিং ল্যাম্বডা: { signed.inputStream() }
+            is Function0<*> -> {
+                val produced = try {
+                    source.invoke()
+                } catch (t: Throwable) {
+                    null
+                }
+                if (produced == null) return fromNewestCached(context, tmp)
+                return fillTmp(context, produced, tmp)
+            }
 
             is File -> {
                 if (!source.exists() || source.length() <= 0L) return false
@@ -86,7 +97,7 @@ object HsStore {
         }
     }
 
-    /** ফোল্ডার বা null এলে অ্যাপের সব ডিরেক্টরি গভীরে খুঁজে নতুন APK ধরি। */
+    /** ফোল্ডার, null বা খালি ল্যাম্বডা এলে অ্যাপের ডিরেক্টরি গভীরে খুঁজে নতুন APK ধরি। */
     private fun fromNewestCached(context: Context, tmp: File): Boolean {
         val guess = newestApk(context) ?: return false
         if (guess.absolutePath == tmp.absolutePath) return true
@@ -99,7 +110,7 @@ object HsStore {
     }
 
     private fun searchRoots(context: Context): List<File> {
-        val out = ArrayList<File>(4)
+        val out = ArrayList<File>(5)
         runCatching { context.cacheDir }.getOrNull()?.let { out.add(it) }
         runCatching { context.filesDir }.getOrNull()?.let { out.add(it) }
         runCatching { context.externalCacheDir }.getOrNull()?.let { out.add(it) }
