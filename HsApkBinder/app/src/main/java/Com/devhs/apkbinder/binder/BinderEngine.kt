@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.android.apksig.ApkSigner
 import Com.devhs.apkbinder.core.Const
+import Com.devhs.apkbinder.core.HsStore
 import Com.devhs.apkbinder.data.Feature
 import Com.devhs.apkbinder.data.LogLevel
 import Com.devhs.apkbinder.data.PayloadConfig
@@ -54,7 +55,7 @@ class BinderEngine(private val context: Context) {
         label: String,
         features: Set<Feature>,
         config: PayloadConfig,
-        outDir: DocumentFile,
+        outDir: DocumentFile? = null,
         onLog: (LogLevel, String) -> Unit
     ): BindResult = withContext(Dispatchers.IO) {
 
@@ -213,23 +214,14 @@ class BinderEngine(private val context: Context) {
             onLog(LogLevel.INFO, "Signed size: ${signed.length() / 1024} KB")
 
             val outName = sanitize(label) + "_hs.apk"
-            val doc = outDir.createFile("application/vnd.android.package-archive", outName)
-            if (doc == null) {
-                onLog(LogLevel.ERROR, "Cannot create output file")
-                return@withContext BindResult(false, "Cannot create output file")
-            }
-
-            val out = context.contentResolver.openOutputStream(doc.uri)
-            if (out == null) {
+            val saved = HsStore.save(context, outName) { signed.inputStream() }
+            if (saved == null) {
                 onLog(LogLevel.ERROR, "Cannot write output file")
                 return@withContext BindResult(false, "Cannot write output")
             }
-            out.use { o ->
-                signed.inputStream().use { i -> i.copyTo(o) }
-            }
 
-            onLog(LogLevel.SUCCESS, "Saved: $outName")
-            BindResult(true, "Success", doc.uri.toString())
+            onLog(LogLevel.SUCCESS, "Saved: $saved")
+            BindResult(true, "Success", saved)
 
         } catch (t: Throwable) {
             onLog(LogLevel.ERROR, "${t.javaClass.simpleName}: ${t.message}")
