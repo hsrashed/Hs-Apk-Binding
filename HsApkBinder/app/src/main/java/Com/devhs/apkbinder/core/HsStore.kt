@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.documentfile.provider.DocumentFile
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -14,11 +15,11 @@ import java.io.OutputStream
 /**
  * Bound APK সেভ করার জায়গা — কোনো ফোল্ডার পিকার ছাড়া।
  *
- * চেইন: MediaStore (API 29+)  ->  পাবলিক Download ফোল্ডার (API < 29)
- *       ->  অ্যাপের নিজের এক্সটার্নাল ফোল্ডার (সব ফেল হলে)
+ * উৎস যেকোনো কিছু হতে পারে: File, InputStream, ByteArray, Uri, DocumentFile
+ * অথবা null (তখন ক্যাশে থাকা সবচেয়ে নতুন APK ধরা হয়)।
  *
- * প্রতিটি ধাপই Download/Hs Apk Binder বানানোর চেষ্টা করে,
- * সফল হলে দেখানোর মতো পাথ রিটার্ন করে, সব ফেল করলে null।
+ * গন্তব্য সবসময়: Download/Hs Apk Binder
+ * চেইন: MediaStore (API 29+) -> পাবলিক Download (API < 29) -> অ্যাপের নিজের ফোল্ডার
  */
 object HsStore {
 
@@ -30,28 +31,17 @@ object HsStore {
 
     private const val MIME = "application/vnd.android.package-archive"
 
-    /** ফাইল থেকে সেভ করে পাথ (বা null) রিটার্ন করে। */
-    fun save(context: Context, fileName: String, source: File): String? {
-        if (!source.exists() || source.length() <= 0L) return null
+    /**
+     * সেভ করে দেখানোর মতো পাথ রিটার্ন করে, সব ফেল করলে null।
+     * কোনো ওভারলোড নেই — তাই কল সাইটে টাইপ মিললেই আর অ্যাম্বিগুইটি হয় না।
+     */
+    fun save(context: Context, fileName: String, source: Any?): String? {
         val name = safeName(fileName)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val viaMedia = saveViaMedia(context, name, source)
-            if (viaMedia != null) return viaMedia
-        }
-
-        val viaPublic = saveViaPublicDir(name, source)
-        if (viaPublic != null) return viaPublic
-
-        return saveViaAppDir(context, name, source)
-    }
-
-    /** স্ট্রিম থেকে সেভ করে পাথ (বা null) রিটার্ন করে। */
-    fun save(context: Context, fileName: String, input: InputStream): String? {
         val tmp = File(context.cacheDir, "hs_store_" + System.currentTimeMillis() + ".apk")
         return try {
-            tmp.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
-            save(context, fileName, tmp)
+            if (!fillTmp(context, source, tmp)) return null
+            if (tmp.length() <= 0L) return null
+            saveToFolder(context, name, tmp)
         } catch (t: Throwable) {
             null
         } finally {
@@ -59,8 +49,76 @@ object HsStore {
         }
     }
 
-    // ---------- ১ম ধাপ: MediaStore ----------
+    // ---------- উৎস -> টেম্প ফাইল ----------
 
+    private fun fillTmp(context: Context, source: Any?, tmp: File): Boolean {
+        when (source) {
+            null -> return fromNewestCached(context, tmp)
+
+            is File -> {
+                if (!source.exists() || source.length() <= 0L) return false
+                if (source.absolutePath == tmp.absolutePath) return true
+                source.copyTo(tmp, true)
+                return true
+            }
+
+            is InputStream -> {
+                source.use { i -> tmp.outputStream().use { o -> i.copyTo(o, 64 * 1024) } }
+                return true
+            }
+
+            is ByteArray -> {
+                if (source.isEmpty()) return false
+                tmp.writeBytes(source)
+                return true
+            }
+
+            is Uri -> {
+                val i = context.contentResolver.openInputStream(source) ?: return false
+                i.use { input -> tmp.outputStream().use { o -> input.copyTo(o, 64 * 1024) } }
+                return true
+            }
+
+            is DocumentFile -> {
+                if (!source.isFile) return fromNewestCached(context, tmp)
+                val i = context.contentResolver.openInputStream(source.uri) ?: return false
+                i.use { input -> tmp.outputStream().use { o -> input.copyTo(o, 64 * 1024) } }
+                return true
+            }
+
+            else -> return false
+        }
+    }
+
+    /** ফোল্ডার বা null এলে ক্যাশের সবচেয়ে নতুন APK ধরি। */
+    private fun fromNewestCached(context: Context, tmp: File): Boolean {
+        val guess = newestApk(context.cacheDir) ?: return false
+        if (guess.absolutePath == tmp.absolutePath) return true
+        return try {
+            guess.copyTo(tmp, true)
+            true
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    private fun newestApk(dir: File): File? = dir.listFiles()
+        ?.filter { it.isFile && it.length() > 0L && it.name.lowercase().endsWith(".apk") }
+        ?.maxByOrNull { it.lastModified() }
+
+    // ---------- টেম্প ফাইল -> Download/Hs Apk Binder ----------
+
+    private fun saveToFolder(context: Context, name: String, source: File): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val viaMedia = saveViaMedia(context, name, source)
+            if (viaMedia != null) return viaMedia
+        }
+        val viaPublic = saveViaPublicDir(name, source)
+        if (viaPublic != null) return viaPublic
+        return saveViaAppDir(context, name, source)
+    }
+
+    // ১ম ধাপ: MediaStore
     private fun saveViaMedia(context: Context, name: String, source: File): String? {
         var uri: Uri? = null
         return try {
@@ -92,8 +150,7 @@ object HsStore {
         }
     }
 
-    // ---------- ২য় ধাপ: পাবলিক Download (পুরনো অ্যান্ড্রয়েড) ----------
-
+    // ২য় ধাপ: পাবলিক Download (পুরনো অ্যান্ড্রয়েড)
     @Suppress("DEPRECATION")
     private fun saveViaPublicDir(name: String, source: File): String? {
         return try {
@@ -110,8 +167,7 @@ object HsStore {
         }
     }
 
-    // ---------- ৩য় ধাপ: অ্যাপের নিজের ফোল্ডার ----------
-
+    // ৩য় ধাপ: অ্যাপের নিজের ফোল্ডার
     private fun saveViaAppDir(context: Context, name: String, source: File): String? {
         return try {
             val base = context.getExternalFilesDir(null) ?: context.filesDir
